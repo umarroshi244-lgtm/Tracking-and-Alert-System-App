@@ -1,0 +1,592 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tracking and Alert System</title>
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0a0f1a">
+<meta name="description" content="Live bike location, speed and accident alerts.">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" type="image/svg+xml" href="logo.svg">
+<link rel="apple-touch-icon" href="apple-touch-icon.png">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Bike Alert">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Manrope:wght@500;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.css">
+<style>
+  :root{
+    --bg:#0a0f1a; --surface:#111a2b; --surface-2:#172338; --line:#223049;
+    --ink:#eef2f8; --muted:#8a97ad;
+    --signal:#ff5a1f; --alarm:#ff3b3b; --safe:#2ee6a6; --amber:#ffb020;
+    --num:"Barlow Condensed","Arial Narrow",Arial,sans-serif;
+    --ui:"Manrope",system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;
+  }
+  *{box-sizing:border-box;margin:0;padding:0;-webkit-tap-highlight-color:transparent}
+  html,body{height:100%;background:var(--bg)}
+  body{font-family:var(--ui);color:var(--ink);display:flex;flex-direction:column;height:100dvh;
+       padding-top:env(safe-area-inset-top);-webkit-font-smoothing:antialiased;overflow:hidden}
+  button{font-family:inherit;cursor:pointer;color:inherit}
+  :focus-visible{outline:3px solid var(--signal);outline-offset:2px}
+
+  /* App bar */
+  header{display:flex;align-items:center;justify-content:space-between;padding:10px 16px;background:var(--bg);border-bottom:1px solid var(--line)}
+  .brand{display:flex;align-items:center;gap:11px;min-width:0}
+  .brand img{width:36px;height:36px;border-radius:10px;flex:none}
+  .brand h1{font-family:var(--num);font-size:23px;font-weight:700;letter-spacing:.3px;line-height:1}
+  .brand p{font-size:11.5px;color:var(--muted);font-weight:600;margin-top:2px}
+  #status{display:flex;align-items:center;gap:7px;font-size:12px;font-weight:700;padding:7px 12px;border-radius:999px;background:var(--surface);border:1px solid var(--line);color:#c9d3e4;flex:none}
+  #dot{width:8px;height:8px;border-radius:50%;background:#6b778c}
+  #dot.on{background:var(--safe);box-shadow:0 0 0 3px rgba(46,230,166,.18)}
+  #dot.off{background:var(--alarm);box-shadow:0 0 0 3px rgba(255,59,59,.2)}
+
+  /* Alert banner */
+  #alert{display:none;background:var(--alarm);color:#fff;padding:12px 16px;font-weight:800;font-size:15px}
+  #alert.show{display:flex;justify-content:space-between;align-items:center;gap:10px}
+  #alert .ic{display:flex;align-items:center;gap:10px;min-width:0}
+  #alert svg{width:22px;height:22px;flex:none}
+  #alert button{background:#fff;color:#b3151a;border:0;border-radius:10px;padding:9px 14px;font-weight:800;font-size:13px;flex:none}
+
+  main{flex:1;min-height:0;position:relative}
+  section{position:absolute;inset:0;display:none;overflow-y:auto;-webkit-overflow-scrolling:touch}
+  section.active{display:block}
+
+  /* Map */
+  #map{height:100%;width:100%;background:#0d1524}
+  .tiles-dark{filter:invert(1) hue-rotate(180deg) saturate(.55) brightness(.92) contrast(.92)}
+  .leaflet-control-attribution{background:rgba(10,15,26,.7)!important;color:#8a97ad!important;font-size:10px}
+  .leaflet-control-attribution a{color:#b7c3d8!important}
+  .leaflet-bar a{background:var(--surface);color:var(--ink);border-bottom:1px solid var(--line)}
+  .leaflet-bar a:hover{background:var(--surface-2)}
+  .leaflet-bar{border:1px solid var(--line)!important;box-shadow:none!important}
+  .bike-pin{position:relative;width:28px;height:28px}
+  .bike-pin i{position:absolute;inset:0;border-radius:50%;background:var(--signal);opacity:.4;animation:ring 2s ease-out infinite}
+  .bike-pin b{position:absolute;inset:6px;border-radius:50%;background:var(--signal);border:3px solid #fff;box-shadow:0 2px 10px rgba(0,0,0,.6)}
+  .acc-pin{position:relative;width:36px;height:36px}
+  .acc-pin i{position:absolute;inset:0;border-radius:50%;background:var(--alarm);opacity:.45;animation:ring 1.3s ease-out infinite}
+  .acc-pin b{position:absolute;inset:7px;border-radius:50%;background:var(--alarm);border:3px solid #fff;box-shadow:0 2px 10px rgba(0,0,0,.6)}
+  @keyframes ring{0%{transform:scale(.6);opacity:.55}100%{transform:scale(1.8);opacity:0}}
+
+  /* Live panel */
+  .panel{position:absolute;left:10px;right:10px;bottom:10px;z-index:500;background:rgba(17,26,43,.94);backdrop-filter:blur(14px);-webkit-backdrop-filter:blur(14px);
+         border:1px solid var(--line);border-radius:24px;padding:14px;box-shadow:0 14px 40px rgba(0,0,0,.55);display:grid;gap:10px;max-width:560px;margin:0 auto}
+  .top{display:grid;grid-template-columns:auto 1fr;gap:12px;align-items:center}
+  .gauge{width:178px}
+  .gauge svg{width:100%;display:block;overflow:visible}
+  .g-trk{fill:none;stroke:#1f2c44;stroke-width:10;stroke-linecap:round}
+  .g-val{fill:none;stroke:url(#gg);stroke-width:10;stroke-linecap:round;transition:stroke-dasharray .6s ease}
+  .g-tick{stroke:#3a4a68;stroke-width:1.5}
+  .g-lbl{fill:#7e8ba2;font-size:9px;font-weight:700;font-family:var(--ui);text-anchor:middle;dominant-baseline:middle}
+  .g-head{fill:#fff;stroke:var(--bg);stroke-width:2.5;transition:cx .6s ease,cy .6s ease}
+  .g-num{fill:var(--ink);font-family:var(--num);font-size:54px;font-weight:700;text-anchor:middle}
+  .g-unit{fill:var(--muted);font-size:11px;font-weight:700;text-anchor:middle;letter-spacing:.5px}
+  .meta{display:grid;gap:9px;min-width:0}
+  .k{font-size:11.5px;color:var(--muted);font-weight:700;display:block;margin-bottom:2px}
+  .v{font-size:13px;font-weight:700;word-break:break-word}
+  .pill{display:inline-flex;align-items:center;gap:6px;font-size:12px;font-weight:800;padding:5px 10px;border-radius:999px;background:rgba(138,151,173,.14);color:#aab6ca;width:max-content}
+  .pill::before{content:"";width:7px;height:7px;border-radius:50%;background:currentColor}
+  .pill.live{background:rgba(46,230,166,.14);color:var(--safe)}
+  .pill.stale{background:rgba(255,176,32,.14);color:var(--amber)}
+  .actions{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+  .abtn{display:flex;flex-direction:column;align-items:center;gap:5px;padding:11px 6px;border-radius:16px;border:1px solid var(--line);background:var(--surface-2);font-size:12.5px;font-weight:700}
+  .abtn svg{width:21px;height:21px}
+  .abtn.primary{background:var(--signal);border-color:var(--signal);color:#fff}
+
+  /* Cards */
+  .info{padding:16px;display:grid;gap:12px;max-width:560px;margin:0 auto}
+  .card{background:var(--surface);border:1px solid var(--line);border-radius:20px;padding:16px}
+  .card h2{font-size:13px;color:var(--muted);font-weight:700;margin-bottom:8px}
+  .big{font-family:var(--num);font-size:50px;font-weight:700;line-height:1}
+  .big small{font-size:15px;color:var(--muted);margin-left:5px;font-family:var(--ui);font-weight:700}
+  .row{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .hero{border-radius:24px;padding:20px;color:#fff;background:linear-gradient(160deg,#ff4a3d,#c4161c);display:grid;gap:6px}
+  .hero.ok{background:linear-gradient(160deg,#16253d,#0f192b);border:1px solid var(--line)}
+  .hero .tag{display:flex;align-items:center;gap:10px;font-weight:800;font-size:20px}
+  .hero .tag svg{width:28px;height:28px;flex:none}
+  .hero p{opacity:.85;font-size:14px;line-height:1.55}
+  .okmark{width:56px;height:56px;border-radius:50%;background:rgba(46,230,166,.14);display:grid;place-items:center}
+  .okmark svg{width:30px;height:30px}
+  .when{font-size:15px;font-weight:700;margin-top:6px;opacity:.95}
+  .sevbar{display:grid;grid-template-columns:repeat(3,1fr);gap:4px;margin-top:12px;position:relative}
+  .sevbar i{height:8px;border-radius:4px;background:#1f2c44}
+  .sevbar i:nth-child(1){background:var(--safe)} .sevbar i:nth-child(2){background:var(--amber)} .sevbar i:nth-child(3){background:var(--alarm)}
+  .sevmark{position:absolute;top:-4px;width:4px;height:16px;border-radius:2px;background:#fff;box-shadow:0 0 0 2px var(--bg);transform:translateX(-2px)}
+  .sevtxt{display:flex;justify-content:space-between;font-size:11px;color:var(--muted);font-weight:700;margin-top:8px}
+  .sev{display:inline-block;padding:5px 12px;border-radius:999px;font-weight:800;font-size:13px;margin-top:10px;color:var(--bg)}
+  .sev.low{background:var(--safe)} .sev.mid{background:var(--amber)} .sev.high{background:var(--alarm);color:#fff}
+  .coord{font-weight:700;font-size:16px}
+  .btn{display:block;width:100%;text-align:center;background:var(--signal);color:#fff;text-decoration:none;border:0;border-radius:14px;padding:14px;font-weight:800;font-size:15px;margin-top:10px}
+  .btn.alt{background:var(--surface-2);border:1px solid var(--line);color:var(--ink)}
+  .btn.safe{background:var(--safe);color:#062b1f}
+
+  /* Ride tab */
+  .stat-grid{display:grid;grid-template-columns:1fr 1fr;gap:12px}
+  .spark{width:100%;height:80px;display:block}
+  .spark path{fill:none;stroke:var(--signal);stroke-width:2.5;stroke-linejoin:round;stroke-linecap:round}
+  .spark .area{fill:rgba(255,90,31,.12);stroke:none}
+  .note{font-size:12.5px;color:var(--muted);line-height:1.55}
+
+  /* Settings */
+  .set{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:12px 0;border-bottom:1px solid var(--line)}
+  .set:last-child{border-bottom:0}
+  .set b{font-size:14.5px;display:block}
+  .set span{font-size:12.5px;color:var(--muted)}
+  .sw{position:relative;width:48px;height:28px;flex:none}
+  .sw input{position:absolute;inset:0;opacity:0;width:100%;height:100%;cursor:pointer}
+  .sw i{position:absolute;inset:0;border-radius:999px;background:#26354f;transition:.2s}
+  .sw i::after{content:"";position:absolute;top:3px;left:3px;width:22px;height:22px;border-radius:50%;background:#fff;transition:.2s}
+  .sw input:checked + i{background:var(--signal)}
+  .sw input:checked + i::after{transform:translateX(20px)}
+  .sw input:focus-visible + i{outline:3px solid var(--signal);outline-offset:2px}
+  .steps{margin:6px 0 0 18px;font-size:13px;color:#c0cadc;line-height:1.7}
+  .test{display:grid;gap:8px}
+  .test button{padding:12px;border-radius:12px;border:1px solid var(--line);background:var(--surface-2);font-weight:700;font-size:14px}
+  details summary{font-size:13.5px;font-weight:700;color:var(--muted);padding:2px 0;cursor:pointer}
+  details[open] summary{margin-bottom:10px}
+  .ver{text-align:center;font-size:12px;color:var(--muted);padding:6px 0 18px}
+
+  /* Tab bar */
+  nav{display:grid;grid-template-columns:repeat(4,1fr);background:var(--bg);border-top:1px solid var(--line);padding-bottom:env(safe-area-inset-bottom)}
+  nav button{padding:10px 0 9px;border:0;background:none;font-size:11.5px;font-weight:700;color:var(--muted);display:flex;flex-direction:column;align-items:center;gap:3px;position:relative}
+  nav button svg{width:23px;height:23px}
+  nav button.active{color:var(--ink)}
+  nav button.active svg{color:var(--signal)}
+  nav button.active::before{content:"";position:absolute;top:0;left:32%;right:32%;height:3px;border-radius:0 0 3px 3px;background:var(--signal)}
+  nav button.has-alert::after{content:"";position:absolute;top:8px;left:calc(50% + 9px);width:10px;height:10px;border-radius:50%;background:var(--alarm);border:2px solid var(--bg)}
+
+  @media (max-width:360px){ .gauge{width:150px} .g-num{font-size:48px} }
+  @media (prefers-reduced-motion:no-preference){ #alert.show{animation:pulse 1s ease-in-out 3} }
+  @media (prefers-reduced-motion:reduce){ .bike-pin i,.acc-pin i{animation:none} .g-val,.g-head{transition:none} }
+  @keyframes pulse{50%{background:#c4161c}}
+</style>
+</head>
+<body>
+
+<header>
+  <div class="brand">
+    <img src="logo.svg" alt="">
+    <div><h1>Tracking &amp; Alert</h1><p>Bike safety system</p></div>
+  </div>
+  <div id="status"><span id="dot"></span><span id="statusText">Connecting…</span></div>
+</header>
+
+<div id="alert" role="alert">
+  <span class="ic">
+    <svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    <span id="alertText">Accident detected</span>
+  </span>
+  <button onclick="showTab('acc')">View details</button>
+</div>
+
+<main>
+  <!-- LIVE -->
+  <section id="tab-live" class="active">
+    <div id="map"></div>
+    <div class="panel" id="panel">
+      <div class="top">
+        <div class="gauge" aria-label="Current speed">
+          <svg viewBox="0 0 200 150" aria-hidden="true">
+            <defs>
+              <linearGradient id="gg" x1="0" y1="0" x2="1" y2="0">
+                <stop offset="0" stop-color="#2ee6a6"/><stop offset=".55" stop-color="#ffb020"/><stop offset="1" stop-color="#ff3b3b"/>
+              </linearGradient>
+            </defs>
+            <g id="ticks"></g>
+            <path class="g-trk" id="gTrk"/>
+            <path class="g-val" id="gVal" pathLength="100" stroke-dasharray="0 100"/>
+            <circle class="g-head" id="gHead" r="6.5" cx="0" cy="0"/>
+            <text class="g-num" id="speed" x="100" y="112">--</text>
+            <text class="g-unit" x="100" y="130">KM/H</text>
+          </svg>
+        </div>
+        <div class="meta">
+          <div><span class="k">Bike status</span><span class="pill" id="sig">Waiting</span></div>
+          <div><span class="k">Last update</span><span class="v" id="liveTime">waiting for bike…</span></div>
+          <div><span class="k">Position</span><span class="v" id="coords">No location yet</span></div>
+        </div>
+      </div>
+      <div class="actions">
+        <button class="abtn primary" onclick="recenter()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/></svg>
+          Find bike
+        </button>
+        <button class="abtn" onclick="navigateToBike()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 11l18-8-8 18-2-8-8-2z"/></svg>
+          Directions
+        </button>
+        <button class="abtn" onclick="shareBike()">
+          <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><circle cx="18" cy="5" r="3"/><circle cx="6" cy="12" r="3"/><circle cx="18" cy="19" r="3"/><path d="M8.6 13.5l6.8 4M15.4 6.5l-6.8 4"/></svg>
+          Share
+        </button>
+      </div>
+    </div>
+  </section>
+
+  <!-- ACCIDENT -->
+  <section id="tab-acc"><div class="info" id="accContent"></div></section>
+
+  <!-- RIDE -->
+  <section id="tab-ride">
+    <div class="info">
+      <div class="card">
+        <h2>Speed history</h2>
+        <svg class="spark" id="spark" viewBox="0 0 300 80" preserveAspectRatio="none" aria-hidden="true"><path class="area" id="sparkArea"/><path id="sparkLine"/></svg>
+        <p class="note" style="margin-top:8px">Last few minutes of speed readings.</p>
+      </div>
+      <div class="stat-grid">
+        <div class="card"><h2>Top speed</h2><div class="big"><span id="stMax">0</span><small>km/h</small></div></div>
+        <div class="card"><h2>Average speed</h2><div class="big"><span id="stAvg">0</span><small>km/h</small></div></div>
+        <div class="card"><h2>Distance</h2><div class="big"><span id="stDist">0.0</span><small>km</small></div></div>
+        <div class="card"><h2>Tracking time</h2><div class="big" style="font-size:42px"><span id="stDur">0:00</span></div></div>
+      </div>
+      <div class="card">
+        <p class="note">These numbers are counted while the app is open on your phone. They start again from zero each time you open the app.</p>
+        <button class="btn alt" onclick="resetStats()">Reset stats</button>
+      </div>
+    </div>
+  </section>
+
+  <!-- SETTINGS -->
+  <section id="tab-set">
+    <div class="info">
+      <div class="card">
+        <h2>Alerts</h2>
+        <div class="set"><div><b>Alert sound</b><span>Beep when an accident is detected</span></div><label class="sw"><input type="checkbox" id="optSound" checked><i></i></label></div>
+        <div class="set"><div><b>Vibration</b><span>Vibrate the phone on an accident alert</span></div><label class="sw"><input type="checkbox" id="optVib" checked><i></i></label></div>
+        <p class="note" style="margin-top:10px">Sound and vibration work while the app is open. Keep it open on screen to be alerted straight away.</p>
+      </div>
+
+      <div class="card" id="installCard">
+        <h2>Install on home screen</h2>
+        <button class="btn" id="installBtn" style="display:none;margin-top:0" onclick="installApp()">Install app</button>
+        <div id="installHelp">
+          <p class="note"><b style="color:var(--ink)">Android (Chrome):</b></p>
+          <ol class="steps"><li>Tap the ⋮ menu at the top right.</li><li>Tap <b>Install app</b> or <b>Add to Home screen</b>.</li><li>Tap <b>Install</b>. The icon appears on your home screen.</li></ol>
+          <p class="note" style="margin-top:12px"><b style="color:var(--ink)">iPhone (Safari):</b></p>
+          <ol class="steps"><li>Tap the Share button at the bottom.</li><li>Tap <b>Add to Home Screen</b>.</li><li>Tap <b>Add</b>.</li></ol>
+        </div>
+        <p class="note" id="installedMsg" style="display:none">The app is installed and running from your home screen.</p>
+      </div>
+
+      <div class="card">
+        <details>
+          <summary>Demo tools (test without the ESP32)</summary>
+          <div class="test">
+            <button onclick="testLive()">Send test live location</button>
+            <button onclick="testAcc()">Send test accident</button>
+            <button onclick="clearAcc()">Clear accident</button>
+          </div>
+        </details>
+      </div>
+      <p class="ver">Tracking and Alert System · v2</p>
+    </div>
+  </section>
+</main>
+
+<nav>
+  <button id="navLive" class="active" onclick="showTab('live')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 21s7-6.2 7-11.5A7 7 0 005 9.5C5 14.8 12 21 12 21z"/><circle cx="12" cy="9.5" r="2.5"/></svg>
+    Live
+  </button>
+  <button id="navAcc" onclick="showTab('acc')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>
+    Accident
+  </button>
+  <button id="navRide" onclick="showTab('ride')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/></svg>
+    Ride
+  </button>
+  <button id="navSet" onclick="showTab('set')">
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 00.3 1.8l.1.1a2 2 0 11-2.8 2.8l-.1-.1a1.7 1.7 0 00-1.8-.3 1.7 1.7 0 00-1 1.5V21a2 2 0 11-4 0v-.1a1.7 1.7 0 00-1.1-1.5 1.7 1.7 0 00-1.8.3l-.1.1a2 2 0 11-2.8-2.8l.1-.1a1.7 1.7 0 00.3-1.8 1.7 1.7 0 00-1.5-1H3a2 2 0 110-4h.1a1.7 1.7 0 001.5-1.1 1.7 1.7 0 00-.3-1.8l-.1-.1a2 2 0 112.8-2.8l.1.1a1.7 1.7 0 001.8.3H9a1.7 1.7 0 001-1.5V3a2 2 0 114 0v.1a1.7 1.7 0 001 1.5 1.7 1.7 0 001.8-.3l.1-.1a2 2 0 112.8 2.8l-.1.1a1.7 1.7 0 00-.3 1.8V9a1.7 1.7 0 001.5 1H21a2 2 0 110 4h-.1a1.7 1.7 0 00-1.5 1z"/></svg>
+    Settings
+  </button>
+</nav>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/leaflet/1.9.4/leaflet.min.js"></script>
+<script>
+// ====== SETTINGS: change only if your database address changes ======
+const DB = "https://tracking-and-alert-system-app-default-rtdb.firebaseio.com";
+const BUCKET = "bike";           // ESP32 must write to /bike/live and /bike/accident
+const POLL_MS = 4000;            // how often the app checks Firebase
+// ====================================================================
+
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+let map, bikeMarker, accMarker, firstLoad = true, lastAccKey = null, audioCtx = null, hasLocation = false;
+let lastBike = null, lastAcc = null, lastChange = 0, lastLiveKey = '';
+
+/* ---------- saved options ---------- */
+const opts = {sound:true, vib:true};
+try{ Object.assign(opts, JSON.parse(localStorage.getItem('bikeAlertOpts')||'{}')); }catch(e){}
+$('optSound').checked = opts.sound; $('optVib').checked = opts.vib;
+function saveOpts(){ opts.sound = $('optSound').checked; opts.vib = $('optVib').checked; try{ localStorage.setItem('bikeAlertOpts', JSON.stringify(opts)); }catch(e){} }
+$('optSound').onchange = saveOpts; $('optVib').onchange = saveOpts;
+
+/* ---------- map ---------- */
+const bikeIcon = L.divIcon({className:'', html:'<div class="bike-pin"><i></i><b></b></div>', iconSize:[28,28], iconAnchor:[14,14]});
+const accIcon  = L.divIcon({className:'', html:'<div class="acc-pin"><i></i><b></b></div>', iconSize:[36,36], iconAnchor:[18,18]});
+
+function initMap(){
+  map = L.map('map', {zoomControl:false, attributionControl:false}).setView([25.396, 68.357], 13);
+  L.control.zoom({position:'topright'}).addTo(map);
+  L.control.attribution({position:'topleft', prefix:false}).addTo(map);
+  const osm = L.tileLayer('https://tile.openstreetmap.org/{z}/{x}/{y}.png', {maxZoom:19, attribution:'© OpenStreetMap', className:'tiles-dark'}).addTo(map);
+  // Backup map: used automatically if OpenStreetMap blocks the tiles
+  let swapped = false;
+  osm.on('tileerror', () => {
+    if(swapped) return; swapped = true;
+    map.removeLayer(osm);
+    L.tileLayer('https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/{z}/{y}/{x}', {maxZoom:19, attribution:'Tiles © Esri'}).addTo(map);
+  });
+}
+initMap();
+
+function focusOn(ll, z){
+  const h = $('panel').offsetHeight || 0;
+  const p = map.project(ll, z).add([0, h/2]);
+  map.setView(map.unproject(p, z), z);
+}
+
+/* ---------- speed gauge ---------- */
+const CX=100, CY=100, R=72, A0=150, SWEEP=240, MAXV=120;
+const polar = (a, r) => [CX + r*Math.cos(a*Math.PI/180), CY + r*Math.sin(a*Math.PI/180)];
+(function buildGauge(){
+  const s = polar(A0, R), e = polar(A0+SWEEP, R);
+  const d = 'M'+s[0].toFixed(2)+' '+s[1].toFixed(2)+' A'+R+' '+R+' 0 1 1 '+e[0].toFixed(2)+' '+e[1].toFixed(2);
+  $('gTrk').setAttribute('d', d); $('gVal').setAttribute('d', d);
+  let t = '';
+  for(let v=0; v<=MAXV; v+=20){
+    const a = A0 + v/MAXV*SWEEP, p1 = polar(a, R+9), p2 = polar(a, R+14), pl = polar(a, R+24);
+    t += '<line class="g-tick" x1="'+p1[0].toFixed(1)+'" y1="'+p1[1].toFixed(1)+'" x2="'+p2[0].toFixed(1)+'" y2="'+p2[1].toFixed(1)+'"/>';
+    t += '<text class="g-lbl" x="'+pl[0].toFixed(1)+'" y="'+pl[1].toFixed(1)+'">'+v+'</text>';
+  }
+  $('ticks').innerHTML = t;
+  setGauge(0);
+})();
+function setGauge(v){
+  const pct = Math.min(Math.max(v,0), MAXV)/MAXV;
+  $('gVal').setAttribute('stroke-dasharray', (pct*100).toFixed(2)+' 100');
+  const h = polar(A0 + pct*SWEEP, R);
+  $('gHead').setAttribute('cx', h[0].toFixed(2)); $('gHead').setAttribute('cy', h[1].toFixed(2));
+}
+
+/* ---------- tabs ---------- */
+const TABS = {live:'navLive', acc:'navAcc', ride:'navRide', set:'navSet'};
+function showTab(t){
+  for(const k in TABS){
+    $('tab-'+k).classList.toggle('active', k===t);
+    $(TABS[k]).classList.toggle('active', k===t);
+  }
+  if(t==='live') setTimeout(()=>map.invalidateSize(), 50);
+  if(!audioCtx){ try{ audioCtx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} }
+}
+document.addEventListener('click', ()=>{ if(!audioCtx){ try{ audioCtx = new (window.AudioContext||window.webkitAudioContext)(); }catch(e){} } }, {once:true});
+
+function setStatus(ok){
+  $('dot').className = ok ? 'on' : 'off';
+  $('statusText').textContent = ok ? 'Connected' : 'No internet';
+}
+
+/* ---------- live data ---------- */
+function recenter(){ if(bikeMarker) focusOn(bikeMarker.getLatLng(), 16); }
+function mapsLink(lat, lng){ return 'https://www.google.com/maps?q=' + lat + ',' + lng; }
+function navigateToBike(){
+  if(!lastBike) return;
+  window.open('https://www.google.com/maps/dir/?api=1&destination=' + lastBike[0] + ',' + lastBike[1], '_blank', 'noopener');
+}
+function shareText(title, text){
+  if(navigator.share){ navigator.share({title:title, text:text}).catch(()=>{}); }
+  else window.open('https://wa.me/?text=' + encodeURIComponent(text), '_blank', 'noopener');
+}
+function shareBike(){
+  if(!lastBike) return;
+  shareText('Bike location', 'My bike is here: ' + mapsLink(lastBike[0], lastBike[1]));
+}
+
+function renderLive(d){
+  if(!d || d.lat==null || d.lng==null){ return; }
+  const ll = [Number(d.lat), Number(d.lng)];
+  lastBike = ll;
+  if(!bikeMarker){ bikeMarker = L.marker(ll, {icon:bikeIcon, keyboard:false}).addTo(map); }
+  else { bikeMarker.setLatLng(ll); }
+  if(!hasLocation){ focusOn(ll, 16); hasLocation = true; }
+  const sp = d.speed!=null ? Math.round(Number(d.speed)) : null;
+  $('speed').textContent = sp!=null ? sp : '--';
+  setGauge(sp||0);
+  $('liveTime').textContent = d.time || 'just now';
+  $('coords').textContent = ll[0].toFixed(5) + ', ' + ll[1].toFixed(5);
+  const key = [d.time, d.lat, d.lng, d.speed].join('|');
+  if(key !== lastLiveKey){ lastLiveKey = key; lastChange = Date.now(); recordStats(ll, sp); }
+  updateSignal();
+}
+
+function updateSignal(){
+  const el = $('sig');
+  if(!lastChange){ el.className = 'pill'; el.textContent = 'Waiting'; return; }
+  const s = Math.round((Date.now() - lastChange)/1000);
+  if(s < 45){ el.className = 'pill live'; el.textContent = 'Live'; }
+  else { el.className = 'pill stale'; el.textContent = 'No new data · ' + (s<120 ? s+'s' : Math.round(s/60)+' min'); }
+}
+setInterval(updateSignal, 1000);
+
+/* ---------- accident ---------- */
+function severity(g){
+  g = Number(g);
+  if(g >= 8) return ['High impact','high'];
+  if(g >= 4) return ['Medium impact','mid'];
+  return ['Low impact','low'];
+}
+const ICON_ALERT = '<svg viewBox="0 0 24 24" fill="none" stroke="#fff" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M10.3 3.9L2.4 18a2 2 0 001.7 3h15.8a2 2 0 001.7-3L13.7 3.9a2 2 0 00-3.4 0z"/><path d="M12 9v4M12 17h.01"/></svg>';
+const ICON_OK = '<svg viewBox="0 0 24 24" fill="none" stroke="#2ee6a6" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round"><path d="M5 12.5l4.2 4.2L19 7"/></svg>';
+
+function renderAcc(a){
+  const box = $('accContent');
+  if(!a || !a.happened){
+    lastAcc = null;
+    box.innerHTML =
+      '<div class="hero ok"><div class="okmark">' + ICON_OK + '</div>' +
+      '<div class="tag" style="margin-top:8px">No accident recorded</div>' +
+      '<p>Your bike is safe. If a crash is detected, the alert, impact and location will appear here.</p></div>';
+    $('alert').classList.remove('show');
+    $('navAcc').classList.remove('has-alert');
+    if(accMarker){ map.removeLayer(accMarker); accMarker = null; }
+    lastAccKey = null; return;
+  }
+  lastAcc = a;
+  const g = a.gForce!=null ? Number(a.gForce) : null;
+  const sev = g!=null ? severity(g) : null;
+  const pos = g!=null ? Math.min(Math.max(g/12,0),1)*100 : 0;
+  const gm = (a.lat!=null && a.lng!=null) ? mapsLink(a.lat, a.lng) : null;
+  box.innerHTML =
+    '<div class="hero"><div class="tag">' + ICON_ALERT + 'Accident detected</div>' +
+      '<div class="when">' + esc(a.time||'Time unknown') + '</div>' +
+      (sev ? '<div><span class="sev ' + sev[1] + '" style="background:#fff;color:#b3151a">' + sev[0] + '</span></div>' : '') + '</div>' +
+    '<div class="row">' +
+      '<div class="card"><h2>Speed before crash</h2><div class="big">' + (a.speedBefore!=null?Math.round(a.speedBefore):'--') + '<small>km/h</small></div></div>' +
+      '<div class="card"><h2>Impact force</h2><div class="big">' + (g!=null?g.toFixed(1):'--') + '<small>g</small></div></div>' +
+    '</div>' +
+    (g!=null ? '<div class="card"><h2>Impact level</h2>' +
+      '<div style="display:flex;align-items:center;justify-content:space-between"><span class="sev ' + sev[1] + '" style="margin:0">' + sev[0] + '</span></div>' +
+      '<div class="sevbar"><i></i><i></i><i></i><span class="sevmark" style="left:' + pos.toFixed(1) + '%"></span></div>' +
+      '<div class="sevtxt"><span>Low</span><span>Medium</span><span>High</span></div></div>' : '') +
+    '<div class="card"><h2>Date &amp; time</h2><div class="coord">' + esc(a.time||'Unknown') + '</div></div>' +
+    '<div class="card"><h2>Accident location</h2><div class="coord">' + (a.lat!=null ? Number(a.lat).toFixed(5)+', '+Number(a.lng).toFixed(5) : 'Unknown') + '</div>' +
+      (gm ? '<a class="btn" href="' + gm + '" target="_blank" rel="noopener">Open in Google Maps</a>' : '') +
+      '<button class="btn alt" onclick="showTab(\'live\');focusAcc()">Show on map</button>' +
+      (gm ? '<button class="btn alt" onclick="shareAcc()">Share alert</button>' : '') + '</div>' +
+    '<button class="btn safe" onclick="clearAcc()">Mark as safe (clear alert)</button>';
+
+  $('alertText').textContent = 'Accident detected' + (sev ? ' · ' + sev[0] : '');
+  $('alert').classList.add('show');
+  $('navAcc').classList.add('has-alert');
+
+  if(a.lat!=null && a.lng!=null){
+    const ll = [Number(a.lat), Number(a.lng)];
+    if(!accMarker){ accMarker = L.marker(ll, {icon:accIcon, keyboard:false, zIndexOffset:1000}).addTo(map); }
+    else accMarker.setLatLng(ll);
+  }
+
+  const key = (a.time||'') + '|' + a.lat + '|' + a.lng;
+  if(!firstLoad && key !== lastAccKey){
+    if(opts.sound) beep();
+    if(opts.vib && navigator.vibrate) navigator.vibrate([300,150,300,150,300]);
+  }
+  lastAccKey = key;
+}
+function focusAcc(){ if(accMarker) focusOn(accMarker.getLatLng(), 17); }
+function shareAcc(){
+  if(!lastAcc) return;
+  shareText('Bike accident alert', 'Accident alert for my bike. Location: ' + mapsLink(lastAcc.lat, lastAcc.lng) + (lastAcc.time ? ' (' + lastAcc.time + ')' : ''));
+}
+
+function beep(){
+  if(!audioCtx) return;
+  for(let i=0;i<3;i++){
+    const o = audioCtx.createOscillator(), g = audioCtx.createGain();
+    o.type='square'; o.frequency.value=880; o.connect(g); g.connect(audioCtx.destination);
+    const t = audioCtx.currentTime + i*0.35;
+    g.gain.setValueAtTime(0.15, t); g.gain.setValueAtTime(0, t+0.2);
+    o.start(t); o.stop(t+0.22);
+  }
+}
+
+/* ---------- ride stats (counted while the app is open) ---------- */
+let st = {max:0, sum:0, n:0, dist:0, last:null, start:Date.now(), hist:[]};
+function km(a, b){
+  const R = 6371, dLat = (b[0]-a[0])*Math.PI/180, dLng = (b[1]-a[1])*Math.PI/180;
+  const x = Math.sin(dLat/2)**2 + Math.cos(a[0]*Math.PI/180)*Math.cos(b[0]*Math.PI/180)*Math.sin(dLng/2)**2;
+  return 2*R*Math.asin(Math.sqrt(x));
+}
+function recordStats(ll, sp){
+  if(st.last){ const d = km(st.last, ll); if(d > 0.002 && d < 1) st.dist += d; }
+  st.last = ll;
+  if(sp!=null){
+    st.max = Math.max(st.max, sp); st.sum += sp; st.n++;
+    st.hist.push(sp); if(st.hist.length > 60) st.hist.shift();
+  }
+  renderStats();
+}
+function renderStats(){
+  $('stMax').textContent = st.max;
+  $('stAvg').textContent = st.n ? Math.round(st.sum/st.n) : 0;
+  $('stDist').textContent = st.dist.toFixed(1);
+  const s = Math.floor((Date.now()-st.start)/1000), m = Math.floor(s/60);
+  $('stDur').textContent = m >= 60 ? Math.floor(m/60)+':'+String(m%60).padStart(2,'0')+'h' : m+':'+String(s%60).padStart(2,'0');
+  const h = st.hist;
+  if(h.length > 1){
+    const top = Math.max(60, ...h), W = 300, H = 80;
+    const pts = h.map((v,i)=>[i/(h.length-1)*W, H-4-(v/top)*(H-10)]);
+    const line = 'M' + pts.map(p=>p[0].toFixed(1)+' '+p[1].toFixed(1)).join(' L');
+    $('sparkLine').setAttribute('d', line);
+    $('sparkArea').setAttribute('d', line + ' L' + W + ' ' + H + ' L0 ' + H + ' Z');
+  } else { $('sparkLine').setAttribute('d',''); $('sparkArea').setAttribute('d',''); }
+}
+function resetStats(){ st = {max:0, sum:0, n:0, dist:0, last:null, start:Date.now(), hist:[]}; renderStats(); }
+setInterval(renderStats, 1000);
+
+/* ---------- Firebase ---------- */
+async function poll(){
+  try{
+    const [live, acc] = await Promise.all([
+      fetch(DB + '/' + BUCKET + '/live.json').then(r=>r.json()),
+      fetch(DB + '/' + BUCKET + '/accident.json').then(r=>r.json())
+    ]);
+    setStatus(true);
+    renderLive(live);
+    renderAcc(acc);
+    firstLoad = false;
+  }catch(e){ setStatus(false); }
+}
+function put(path, data){
+  return fetch(DB + '/' + BUCKET + '/' + path + '.json', {method:'PUT', body: JSON.stringify(data)}).then(poll);
+}
+function clearAcc(){ put('accident', {happened:false}); }
+function testLive(){ put('live', {lat:25.3960 + Math.random()*0.003, lng:68.3578 + Math.random()*0.003, speed:Math.round(30+Math.random()*40), time:new Date().toLocaleString()}); }
+function testAcc(){ put('accident', {happened:true, time:new Date().toLocaleString(), lat:25.3972, lng:68.3591, speedBefore:62, gForce:7.4}); }
+
+/* ---------- install ---------- */
+let deferredPrompt = null;
+const standalone = window.matchMedia('(display-mode: standalone)').matches || window.navigator.standalone;
+if(standalone){ $('installHelp').style.display = 'none'; $('installedMsg').style.display = 'block'; }
+window.addEventListener('beforeinstallprompt', e => { e.preventDefault(); deferredPrompt = e; $('installBtn').style.display = 'block'; });
+window.addEventListener('appinstalled', () => { $('installBtn').style.display = 'none'; $('installHelp').style.display = 'none'; $('installedMsg').style.display = 'block'; });
+function installApp(){
+  if(!deferredPrompt) return;
+  deferredPrompt.prompt();
+  deferredPrompt.userChoice.finally(()=>{ deferredPrompt = null; $('installBtn').style.display = 'none'; });
+}
+if('serviceWorker' in navigator && /^https?:$/.test(location.protocol)){
+  window.addEventListener('load', () => navigator.serviceWorker.register('sw.js').catch(()=>{}));
+}
+
+showTab('live');
+renderAcc(null);
+renderStats();
+poll();
+setInterval(poll, POLL_MS);
+</script>
+</body>
+</html>
